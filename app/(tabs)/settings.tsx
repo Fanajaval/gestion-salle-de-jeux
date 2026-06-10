@@ -19,6 +19,7 @@ import {
 import {
   saveSettings,
   loadSettings,
+  listenToSettings,
 } from "../../storage/settingsStorage";
 
 export default function SettingsScreen() {
@@ -34,11 +35,23 @@ export default function SettingsScreen() {
   const isDark =
     theme === "Sombre";
 
+  // Real-time listener for settings
+  useEffect(() => {
+    const unsubscribeSettings = listenToSettings((updatedSettings) => {
+      setRoomName(updatedSettings.roomName);
+      setCurrency(updatedSettings.currency);
+      setTheme(updatedSettings.theme);
+    });
+
+    return () => unsubscribeSettings();
+  }, []);
+
+  // Initial load
   useEffect(() => {
     const fetchSettings =
       async () => {
         const settings =
-          await loadSettings();
+          await loadSettings(false); // Load local first
 
         setRoomName(
           settings.roomName
@@ -233,8 +246,8 @@ export default function SettingsScreen() {
                       item
                         ? "#2563EB"
                         : isDark
-                        ? "#1E293B"
-                        : "#F1F5F9",
+                          ? "#1E293B"
+                          : "#F1F5F9",
                   },
                 ]}
                 onPress={() =>
@@ -253,8 +266,8 @@ export default function SettingsScreen() {
                         item
                           ? "white"
                           : isDark
-                          ? "white"
-                          : "#0F172A",
+                            ? "white"
+                            : "#0F172A",
                     },
                   ]}
                 >
@@ -315,8 +328,8 @@ export default function SettingsScreen() {
                     theme === item
                       ? "#2563EB"
                       : isDark
-                      ? "#1E293B"
-                      : "#F1F5F9",
+                        ? "#1E293B"
+                        : "#F1F5F9",
                 },
               ]}
               onPress={() =>
@@ -332,8 +345,8 @@ export default function SettingsScreen() {
                       theme === item
                         ? "white"
                         : isDark
-                        ? "white"
-                        : "#0F172A",
+                          ? "white"
+                          : "#0F172A",
                   },
                 ]}
               >

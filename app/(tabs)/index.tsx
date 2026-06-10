@@ -1,13 +1,15 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  ScrollView,
+    AppState,
+    AppStateStatus,
+    FlatList,
+    ScrollView,
+    StyleSheet,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    View,
 } from "react-native";
 
 import { Picker } from "@react-native-picker/picker";
@@ -17,143 +19,150 @@ import { useFocusEffect } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
 import {
-  saveSessions,
-  loadSessions,
+    listenToSessions,
+    loadSessions,
+    saveSessions,
+    trySyncPendingChanges,
 } from "../../storage/sessionStorage";
 
 import {
-  loadSettings,
+    listenToSettings,
+    loadSettings,
+    trySyncPendingSettings,
 } from "../../storage/settingsStorage";
 
 export default function HomeScreen() {
-  const [gameType, setGameType] =
-    useState("");
+  const [gameType, setGameType] = useState("");
 
-  const [duration, setDuration] =
-    useState("");
+  const [duration, setDuration] = useState("");
 
-  const [amount, setAmount] =
-    useState("");
+  const [amount, setAmount] = useState("");
 
-  const [sessions, setSessions] =
-    useState<any[]>([]);
+  const [sessions, setSessions] = useState<any[]>([]);
 
-  const [roomName, setRoomName] =
-    useState("Game Room");
+  const [roomName, setRoomName] = useState("Game Room");
 
-  const [currency, setCurrency] =
-    useState("Ar");
+  const [currency, setCurrency] = useState("Ar");
 
-  const [theme, setTheme] =
-    useState("Clair");
+  const [theme, setTheme] = useState("Clair");
 
-  const isDark =
-    theme === "Sombre";
+  const isDark = theme === "Sombre";
 
   const now = new Date();
 
   const todayDate =
     now.getDate().toString().padStart(2, "0") +
     "/" +
-    (now.getMonth() + 1)
-      .toString()
-      .padStart(2, "0") +
+    (now.getMonth() + 1).toString().padStart(2, "0") +
     "/" +
     now.getFullYear();
 
+  // Real-time listeners and auto-sync
+  useEffect(() => {
+    // Try to sync pending changes when app starts
+    trySyncPendingChanges();
+    trySyncPendingSettings();
+
+    // Listen to sessions changes from Firebase
+    const unsubscribeSessions = listenToSessions((updatedSessions) => {
+      setSessions(updatedSessions);
+    });
+
+    // Listen to settings changes from Firebase
+    const unsubscribeSettings = listenToSettings((updatedSettings) => {
+      setRoomName(updatedSettings.roomName);
+      setCurrency(updatedSettings.currency);
+      setTheme(updatedSettings.theme);
+    });
+
+    // Periodic sync every 30 seconds
+    const syncInterval = setInterval(() => {
+      trySyncPendingChanges();
+      trySyncPendingSettings();
+    }, 30000);
+
+    // Try to sync when app comes back from background
+    const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      if (nextAppState === "active") {
+        trySyncPendingChanges();
+        trySyncPendingSettings();
+      }
+    };
+    const subscription = AppState.addEventListener(
+      "change",
+      handleAppStateChange,
+    );
+
+    // Cleanup
+    return () => {
+      unsubscribeSessions();
+      unsubscribeSettings();
+      clearInterval(syncInterval);
+      subscription.remove();
+    };
+  }, []);
+
+  // Initial load - load local first, then Firebase
   useFocusEffect(
     useCallback(() => {
-      const fetchData =
-        async () => {
-          const storedSessions =
-            await loadSessions();
+      const fetchData = async () => {
+        const storedSessions = await loadSessions(false); // Load local first for speed
 
-          setSessions(
-            storedSessions
-          );
+        setSessions(storedSessions);
 
-          const settings =
-            await loadSettings();
+        const settings = await loadSettings(false); // Load local first for speed
 
-          setRoomName(
-            settings.roomName
-          );
+        setRoomName(settings.roomName);
 
-          setCurrency(
-            settings.currency
-          );
+        setCurrency(settings.currency);
 
-          setTheme(
-            settings.theme
-          );
-        };
-
-      fetchData();
-    }, [])
-  );
-
-  const addSession =
-    async () => {
-      if (
-        !gameType ||
-        !duration ||
-        !amount
-      ) {
-        return;
-      }
-
-      const currentTime =
-        new Date();
-
-      const formattedTime =
-        currentTime
-          .getHours()
-          .toString()
-          .padStart(2, "0") +
-        ":" +
-        currentTime
-          .getMinutes()
-          .toString()
-          .padStart(2, "0");
-
-      const newSession = {
-        id: Date.now().toString(),
-        gameType,
-        duration,
-        amount,
-        date: todayDate,
-        time: formattedTime,
+        setTheme(settings.theme);
       };
 
-      const updatedSessions = [
-        ...sessions,
-        newSession,
-      ];
+      fetchData();
+    }, []),
+  );
 
-      setSessions(updatedSessions);
+  const addSession = async () => {
+    if (!gameType || !duration || !amount) {
+      return;
+    }
 
-      await saveSessions(
-        updatedSessions
-      );
+    const currentTime = new Date();
 
-      setGameType("");
-      setDuration("");
-      setAmount("");
+    const formattedTime =
+      currentTime.getHours().toString().padStart(2, "0") +
+      ":" +
+      currentTime.getMinutes().toString().padStart(2, "0");
+
+    const newSession = {
+      id: Date.now().toString(),
+      gameType,
+      duration,
+      amount,
+      date: todayDate,
+      time: formattedTime,
     };
 
-  const todaySessions =
-    sessions.filter(
-      (session) =>
-        session.date === todayDate
-    );
+    const updatedSessions = [...sessions, newSession];
 
-  const totalAmount =
-    todaySessions.reduce(
-      (sum, session) =>
-        sum +
-        Number(session.amount),
-      0
-    );
+    setSessions(updatedSessions);
+
+    await saveSessions(updatedSessions);
+
+    setGameType("");
+    setDuration("");
+    setAmount("");
+  };
+
+  const todaySessions = sessions.filter(
+    (session) => session.date === todayDate,
+  );
+
+  const totalAmount = todaySessions.reduce(
+    (sum, session) => sum + Number(session.amount),
+    0,
+  );
 
   return (
     <View
@@ -161,17 +170,12 @@ export default function HomeScreen() {
         styles.container,
 
         {
-          backgroundColor:
-            isDark
-              ? "#020617"
-              : "#F8FAFC",
+          backgroundColor: isDark ? "#020617" : "#F8FAFC",
         },
       ]}
     >
       <ScrollView
-        showsVerticalScrollIndicator={
-          false
-        }
+        showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingBottom: 120,
         }}
@@ -182,9 +186,7 @@ export default function HomeScreen() {
               styles.title,
 
               {
-                color: isDark
-                  ? "white"
-                  : "#0F172A",
+                color: isDark ? "white" : "#0F172A",
               },
             ]}
           >
@@ -196,9 +198,7 @@ export default function HomeScreen() {
               styles.dateText,
 
               {
-                color: isDark
-                  ? "#94A3B8"
-                  : "#64748B",
+                color: isDark ? "#94A3B8" : "#64748B",
               },
             ]}
           >
@@ -211,10 +211,7 @@ export default function HomeScreen() {
             styles.card,
 
             {
-              backgroundColor:
-                isDark
-                  ? "#0F172A"
-                  : "white",
+              backgroundColor: isDark ? "#0F172A" : "white",
             },
           ]}
         >
@@ -224,9 +221,7 @@ export default function HomeScreen() {
                 styles.label,
 
                 {
-                  color: isDark
-                    ? "white"
-                    : "#0F172A",
+                  color: isDark ? "white" : "#0F172A",
                 },
               ]}
             >
@@ -238,49 +233,23 @@ export default function HomeScreen() {
                 styles.pickerContainer,
 
                 {
-                  backgroundColor:
-                    isDark
-                      ? "#1E293B"
-                      : "#F1F5F9",
+                  backgroundColor: isDark ? "#1E293B" : "#F1F5F9",
                 },
               ]}
             >
               <Picker
-                selectedValue={
-                  gameType
-                }
-                onValueChange={(
-                  itemValue
-                ) =>
-                  setGameType(
-                    itemValue
-                  )
-                }
-                dropdownIconColor={
-                  isDark
-                    ? "white"
-                    : "black"
-                }
+                selectedValue={gameType}
+                onValueChange={(itemValue) => setGameType(itemValue)}
+                dropdownIconColor={isDark ? "white" : "black"}
                 style={{
-                  color: isDark
-                    ? "white"
-                    : "#0F172A",
+                  color: isDark ? "white" : "#0F172A",
                 }}
               >
-                <Picker.Item
-                  label="Choisir"
-                  value=""
-                />
+                <Picker.Item label="Choisir" value="" />
 
-                <Picker.Item
-                  label="PS3"
-                  value="PS3"
-                />
+                <Picker.Item label="PS3" value="PS3" />
 
-                <Picker.Item
-                  label="PS4"
-                  value="PS4"
-                />
+                <Picker.Item label="PS4" value="PS4" />
               </Picker>
             </View>
           </View>
@@ -291,9 +260,7 @@ export default function HomeScreen() {
                 styles.label,
 
                 {
-                  color: isDark
-                    ? "white"
-                    : "#0F172A",
+                  color: isDark ? "white" : "#0F172A",
                 },
               ]}
             >
@@ -305,69 +272,31 @@ export default function HomeScreen() {
                 styles.pickerContainer,
 
                 {
-                  backgroundColor:
-                    isDark
-                      ? "#1E293B"
-                      : "#F1F5F9",
+                  backgroundColor: isDark ? "#1E293B" : "#F1F5F9",
                 },
               ]}
             >
               <Picker
-                selectedValue={
-                  duration
-                }
-                onValueChange={(
-                  itemValue
-                ) =>
-                  setDuration(
-                    itemValue
-                  )
-                }
-                dropdownIconColor={
-                  isDark
-                    ? "white"
-                    : "black"
-                }
+                selectedValue={duration}
+                onValueChange={(itemValue) => setDuration(itemValue)}
+                dropdownIconColor={isDark ? "white" : "black"}
                 style={{
-                  color: isDark
-                    ? "white"
-                    : "#0F172A",
+                  color: isDark ? "white" : "#0F172A",
                 }}
               >
-                <Picker.Item
-                  label="Choisir"
-                  value=""
-                />
+                <Picker.Item label="Choisir" value="" />
 
-                <Picker.Item
-                  label="10 min"
-                  value="10 min"
-                />
+                <Picker.Item label="10 min" value="10 min" />
 
-                <Picker.Item
-                  label="15 min"
-                  value="15 min"
-                />
+                <Picker.Item label="15 min" value="15 min" />
 
-                <Picker.Item
-                  label="30 min"
-                  value="30 min"
-                />
+                <Picker.Item label="30 min" value="30 min" />
 
-                <Picker.Item
-                  label="45 min"
-                  value="45 min"
-                />
+                <Picker.Item label="45 min" value="45 min" />
 
-                <Picker.Item
-                  label="60 min"
-                  value="60 min"
-                />
+                <Picker.Item label="60 min" value="60 min" />
 
-                <Picker.Item
-                  label="1h"
-                  value="1h"
-                />
+                <Picker.Item label="1h" value="1h" />
               </Picker>
             </View>
           </View>
@@ -378,9 +307,7 @@ export default function HomeScreen() {
                 styles.label,
 
                 {
-                  color: isDark
-                    ? "white"
-                    : "#0F172A",
+                  color: isDark ? "white" : "#0F172A",
                 },
               ]}
             >
@@ -389,23 +316,14 @@ export default function HomeScreen() {
 
             <TextInput
               placeholder="Entrer montant"
-              placeholderTextColor={
-                isDark
-                  ? "#94A3B8"
-                  : "#64748B"
-              }
+              placeholderTextColor={isDark ? "#94A3B8" : "#64748B"}
               style={[
                 styles.input,
 
                 {
-                  backgroundColor:
-                    isDark
-                      ? "#1E293B"
-                      : "#F1F5F9",
+                  backgroundColor: isDark ? "#1E293B" : "#F1F5F9",
 
-                  color: isDark
-                    ? "white"
-                    : "#0F172A",
+                  color: isDark ? "white" : "#0F172A",
                 },
               ]}
               keyboardType="numeric"
@@ -414,23 +332,10 @@ export default function HomeScreen() {
             />
           </View>
 
-          <TouchableOpacity
-            style={styles.addButton}
-            onPress={addSession}
-          >
-            <Ionicons
-              name="add"
-              size={24}
-              color="white"
-            />
+          <TouchableOpacity style={styles.addButton} onPress={addSession}>
+            <Ionicons name="add" size={24} color="white" />
 
-            <Text
-              style={
-                styles.addButtonText
-              }
-            >
-              Ajouter une session
-            </Text>
+            <Text style={styles.addButtonText}>Ajouter une session</Text>
           </TouchableOpacity>
         </View>
 
@@ -439,10 +344,7 @@ export default function HomeScreen() {
             styles.totalCard,
 
             {
-              backgroundColor:
-                isDark
-                  ? "#0F172A"
-                  : "white",
+              backgroundColor: isDark ? "#0F172A" : "white",
             },
           ]}
         >
@@ -451,9 +353,7 @@ export default function HomeScreen() {
               styles.totalLabel,
 
               {
-                color: isDark
-                  ? "#94A3B8"
-                  : "#64748B",
+                color: isDark ? "#94A3B8" : "#64748B",
               },
             ]}
           >
@@ -461,134 +361,59 @@ export default function HomeScreen() {
           </Text>
 
           <Text style={styles.totalAmount}>
-            {totalAmount}
-            {" "}
-            {currency}
+            {totalAmount} {currency}
           </Text>
         </View>
 
-        <View
-          style={
-            styles.sectionHeader
-          }
-        >
+        <View style={styles.sectionHeader}>
           <Text
             style={[
               styles.sectionTitle,
 
               {
-                color: isDark
-                  ? "white"
-                  : "#0F172A",
+                color: isDark ? "white" : "#0F172A",
               },
             ]}
           >
             Sessions du jour
           </Text>
 
-          <View
-            style={
-              styles.badge
-            }
-          >
-            <Text
-              style={
-                styles.badgeText
-              }
-            >
-              {
-                todaySessions.length
-              }
-            </Text>
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{todaySessions.length}</Text>
           </View>
         </View>
 
         <FlatList
           data={todaySessions}
           scrollEnabled={false}
-          keyExtractor={(item) =>
-            item.id
-          }
-          renderItem={({
-            item,
-          }) => (
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
             <View
               style={[
                 styles.sessionCard,
 
                 {
-                  backgroundColor:
-                    isDark
-                      ? "#0F172A"
-                      : "white",
+                  backgroundColor: isDark ? "#0F172A" : "white",
                 },
               ]}
             >
-              <View
-                style={
-                  styles.leftContent
-                }
-              >
-                <View
-                  style={
-                    styles.gameBadge
-                  }
-                >
-                  <Text
-                    style={
-                      styles.gameBadgeText
-                    }
-                  >
-                    {
-                      item.gameType
-                    }
-                  </Text>
+              <View style={styles.leftContent}>
+                <View style={styles.gameBadge}>
+                  <Text style={styles.gameBadgeText}>{item.gameType}</Text>
                 </View>
 
-                <Text
-                  style={
-                    styles.sessionDuration
-                  }
-                >
-                  {
-                    item.duration
-                  }
-                </Text>
+                <Text style={styles.sessionDuration}>{item.duration}</Text>
               </View>
 
-              <View
-                style={
-                  styles.sessionRight
-                }
-              >
-                <Text
-                  style={
-                    styles.sessionAmount
-                  }
-                >
-                  {item.amount}
-                  {" "}
-                  {currency}
+              <View style={styles.sessionRight}>
+                <Text style={styles.sessionAmount}>
+                  {item.amount} {currency}
                 </Text>
 
-                <View
-                  style={
-                    styles.timeContainer
-                  }
-                >
-                  <Ionicons
-                    name="time-outline"
-                    size={14}
-                    color="#64748B"
-                  />
+                <View style={styles.timeContainer}>
+                  <Ionicons name="time-outline" size={14} color="#64748B" />
 
-                  <Text
-                    style={
-                      styles.sessionTime
-                    }
-                  >
-                    {item.time}
-                  </Text>
+                  <Text style={styles.sessionTime}>{item.time}</Text>
                 </View>
               </View>
             </View>
@@ -690,8 +515,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     marginBottom: 18,
     flexDirection: "row",
-    justifyContent:
-      "space-between",
+    justifyContent: "space-between",
     alignItems: "center",
   },
 
@@ -722,8 +546,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 20,
     marginBottom: 15,
     flexDirection: "row",
-    justifyContent:
-      "space-between",
+    justifyContent: "space-between",
     alignItems: "center",
   },
 

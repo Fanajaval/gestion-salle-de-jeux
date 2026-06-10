@@ -1,173 +1,146 @@
 import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TouchableOpacity,
   Alert,
+  FlatList,
   ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
-import {
-  useState,
-  useCallback,
-} from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import DateTimePicker from "@react-native-community/datetimepicker";
 
-import { useFocusEffect } from "expo-router";
-import * as FileSystem from "expo-file-system";
 import * as Print from "expo-print";
+import { useFocusEffect } from "expo-router";
 import * as Sharing from "expo-sharing";
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 
 import {
-  loadSessions,
   deleteSessionsByDate,
+  listenToSessions,
+  loadSessions,
 } from "../../storage/sessionStorage";
 
-import {
-  loadSettings,
-} from "../../storage/settingsStorage";
+import { listenToSettings, loadSettings } from "../../storage/settingsStorage";
 
 export default function ExploreScreen() {
-  const [sessions, setSessions] =
-    useState<any[]>([]);
+  const [sessions, setSessions] = useState<any[]>([]);
 
-  const [currency, setCurrency] =
-    useState("Ar");
+  const [currency, setCurrency] = useState("Ar");
 
-  const [theme, setTheme] =
-    useState("Clair");
+  const [theme, setTheme] = useState("Clair");
 
-  const isDark =
-    theme === "Sombre";
+  const isDark = theme === "Sombre";
 
   const today = new Date();
 
-  const [selectedDate, setSelectedDate] =
-    useState(today);
+  const [selectedDate, setSelectedDate] = useState(today);
 
-  const [showPicker, setShowPicker] =
-    useState(false);
+  const [showPicker, setShowPicker] = useState(false);
 
+  // Real-time listeners
+  useEffect(() => {
+    // Listen to sessions changes from Firebase
+    const unsubscribeSessions = listenToSessions((updatedSessions) => {
+      setSessions(updatedSessions);
+    });
+
+    // Listen to settings changes from Firebase
+    const unsubscribeSettings = listenToSettings((updatedSettings) => {
+      setCurrency(updatedSettings.currency);
+      setTheme(updatedSettings.theme);
+    });
+
+    // Cleanup listeners on unmount
+    return () => {
+      unsubscribeSessions();
+      unsubscribeSettings();
+    };
+  }, []);
+
+  // Initial load
   useFocusEffect(
     useCallback(() => {
-      const fetchData =
-        async () => {
-          const storedSessions =
-            await loadSessions();
+      const fetchData = async () => {
+        const storedSessions = await loadSessions(false); // Load local first
 
-          setSessions(
-            storedSessions
-          );
+        setSessions(storedSessions);
 
-          const settings =
-            await loadSettings();
+        const settings = await loadSettings(false); // Load local first
 
-          setCurrency(
-            settings.currency
-          );
+        setCurrency(settings.currency);
 
-          setTheme(
-            settings.theme
-          );
-        };
+        setTheme(settings.theme);
+      };
 
       fetchData();
-    }, [])
+    }, []),
   );
 
   const formattedDate =
-    selectedDate
-      .getDate()
-      .toString()
-      .padStart(2, "0") +
+    selectedDate.getDate().toString().padStart(2, "0") +
     "/" +
-    (
-      selectedDate.getMonth() + 1
-    )
-      .toString()
-      .padStart(2, "0") +
+    (selectedDate.getMonth() + 1).toString().padStart(2, "0") +
     "/" +
     selectedDate.getFullYear();
 
-  const filteredSessions =
-    sessions.filter(
-      (session) =>
-        session.date ===
-        formattedDate
-    );
+  const filteredSessions = sessions.filter(
+    (session) => session.date === formattedDate,
+  );
 
-  const totalAmount =
-    filteredSessions.reduce(
-      (sum, session) =>
-        sum +
-        Number(session.amount),
-      0
-    );
+  const totalAmount = filteredSessions.reduce(
+    (sum, session) => sum + Number(session.amount),
+    0,
+  );
 
-  const totalPS3 =
-    filteredSessions.filter(
-      (session) =>
-        session.gameType === "PS3"
-    ).length;
+  const totalPS3 = filteredSessions.filter(
+    (session) => session.gameType === "PS3",
+  ).length;
 
-  const totalPS4 =
-    filteredSessions.filter(
-      (session) =>
-        session.gameType === "PS4"
-    ).length;
+  const totalPS4 = filteredSessions.filter(
+    (session) => session.gameType === "PS4",
+  ).length;
 
-  const handleDelete =
-    () => {
-      Alert.alert(
-        "Confirmation",
-        `Supprimer historique du ${formattedDate} ?`,
-        [
-          {
-            text: "Annuler",
-            style: "cancel",
-          },
+  const handleDelete = () => {
+    Alert.alert("Confirmation", `Supprimer historique du ${formattedDate} ?`, [
+      {
+        text: "Annuler",
+        style: "cancel",
+      },
 
-          {
-            text: "Supprimer",
+      {
+        text: "Supprimer",
 
-            style: "destructive",
+        style: "destructive",
 
-            onPress:
-              async () => {
-                const updated =
-                  await deleteSessionsByDate(
-                    formattedDate
-                  );
+        onPress: async () => {
+          const updated = await deleteSessionsByDate(formattedDate);
 
-                setSessions(
-                  updated
-                );
-              },
-          },
-        ]
-      );
-    };
-    
-    const generatePDF = async () => {
-      try {
-        const rows = filteredSessions
-          .map(
-            (item) => `
+          setSessions(updated);
+        },
+      },
+    ]);
+  };
+
+  const generatePDF = async () => {
+    try {
+      const rows = filteredSessions
+        .map(
+          (item) => `
             <tr>
               <td>${item.gameType}</td>
               <td>${item.duration}</td>
               <td>${item.amount} ${currency}</td>
               <td>${item.time}</td>
             </tr>
-          `
-          )
-          .join("");
+          `,
+        )
+        .join("");
 
-        const html = `
+      const html = `
           <html>
             <body style="font-family: Arial; padding:20px;">
               <h1>Historique Salle de Jeux</h1>
@@ -194,21 +167,15 @@ export default function ExploreScreen() {
           </html>
         `;
 
-        const pdf =
-          await Print.printToFileAsync({
-            html,
-          });
+      const pdf = await Print.printToFileAsync({
+        html,
+      });
 
-        await Sharing.shareAsync(
-          pdf.uri
-        );
-      } catch {
-        Alert.alert(
-          "Erreur",
-          "Impossible de générer le PDF"
-        );
-      }
-    };
+      await Sharing.shareAsync(pdf.uri);
+    } catch {
+      Alert.alert("Erreur", "Impossible de générer le PDF");
+    }
+  };
 
   return (
     <View
@@ -216,17 +183,12 @@ export default function ExploreScreen() {
         styles.container,
 
         {
-          backgroundColor:
-            isDark
-              ? "#020617"
-              : "#F8FAFC",
+          backgroundColor: isDark ? "#020617" : "#F8FAFC",
         },
       ]}
     >
       <ScrollView
-        showsVerticalScrollIndicator={
-          false
-        }
+        showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingBottom: 120,
         }}
@@ -237,9 +199,7 @@ export default function ExploreScreen() {
               styles.title,
 
               {
-                color: isDark
-                  ? "white"
-                  : "#0F172A",
+                color: isDark ? "white" : "#0F172A",
               },
             ]}
           >
@@ -251,9 +211,7 @@ export default function ExploreScreen() {
               styles.subtitle,
 
               {
-                color: isDark
-                  ? "#94A3B8"
-                  : "#64748B",
+                color: isDark ? "#94A3B8" : "#64748B",
               },
             ]}
           >
@@ -263,23 +221,11 @@ export default function ExploreScreen() {
 
         <TouchableOpacity
           style={styles.dateButton}
-          onPress={() =>
-            setShowPicker(true)
-          }
+          onPress={() => setShowPicker(true)}
         >
-          <Ionicons
-            name="calendar-outline"
-            size={22}
-            color="white"
-          />
+          <Ionicons name="calendar-outline" size={22} color="white" />
 
-          <Text
-            style={
-              styles.dateButtonText
-            }
-          >
-            Choisir une date
-          </Text>
+          <Text style={styles.dateButtonText}>Choisir une date</Text>
         </TouchableOpacity>
 
         {showPicker && (
@@ -287,16 +233,11 @@ export default function ExploreScreen() {
             value={selectedDate}
             mode="date"
             display="default"
-            onChange={(
-              event,
-              date
-            ) => {
+            onChange={(event, date) => {
               setShowPicker(false);
 
               if (date) {
-                setSelectedDate(
-                  date
-                );
+                setSelectedDate(date);
               }
             }}
           />
@@ -307,27 +248,18 @@ export default function ExploreScreen() {
             styles.selectedDateCard,
 
             {
-              backgroundColor:
-                isDark
-                  ? "#0F172A"
-                  : "white",
+              backgroundColor: isDark ? "#0F172A" : "white",
             },
           ]}
         >
-          <Ionicons
-            name="time-outline"
-            size={20}
-            color="#2563EB"
-          />
+          <Ionicons name="time-outline" size={20} color="#2563EB" />
 
           <Text
             style={[
               styles.selectedDateText,
 
               {
-                color: isDark
-                  ? "white"
-                  : "#0F172A",
+                color: isDark ? "white" : "#0F172A",
               },
             ]}
           >
@@ -341,35 +273,16 @@ export default function ExploreScreen() {
               styles.statCard,
 
               {
-                backgroundColor:
-                  isDark
-                    ? "#0F172A"
-                    : "white",
+                backgroundColor: isDark ? "#0F172A" : "white",
               },
             ]}
           >
-            <Ionicons
-              name="cash-outline"
-              size={24}
-              color="#16A34A"
-            />
+            <Ionicons name="cash-outline" size={24} color="#16A34A" />
 
-            <Text
-              style={
-                styles.statLabel
-              }
-            >
-              Total
-            </Text>
+            <Text style={styles.statLabel}>Total</Text>
 
-            <Text
-              style={
-                styles.totalAmount
-              }
-            >
-              {totalAmount}
-              {" "}
-              {currency}
+            <Text style={styles.totalAmount}>
+              {totalAmount} {currency}
             </Text>
           </View>
 
@@ -378,10 +291,7 @@ export default function ExploreScreen() {
               styles.statCard,
 
               {
-                backgroundColor:
-                  isDark
-                    ? "#0F172A"
-                    : "white",
+                backgroundColor: isDark ? "#0F172A" : "white",
               },
             ]}
           >
@@ -391,23 +301,9 @@ export default function ExploreScreen() {
               color="#2563EB"
             />
 
-            <Text
-              style={
-                styles.statLabel
-              }
-            >
-              Sessions
-            </Text>
+            <Text style={styles.statLabel}>Sessions</Text>
 
-            <Text
-              style={
-                styles.sessionCount
-              }
-            >
-              {
-                filteredSessions.length
-              }
-            </Text>
+            <Text style={styles.sessionCount}>{filteredSessions.length}</Text>
           </View>
         </View>
 
@@ -417,28 +313,13 @@ export default function ExploreScreen() {
               styles.consoleCard,
 
               {
-                backgroundColor:
-                  isDark
-                    ? "#0F172A"
-                    : "white",
+                backgroundColor: isDark ? "#0F172A" : "white",
               },
             ]}
           >
-            <Text
-              style={
-                styles.consoleTitle
-              }
-            >
-              PS3
-            </Text>
+            <Text style={styles.consoleTitle}>PS3</Text>
 
-            <Text
-              style={
-                styles.consoleNumber
-              }
-            >
-              {totalPS3}
-            </Text>
+            <Text style={styles.consoleNumber}>{totalPS3}</Text>
           </View>
 
           <View
@@ -446,120 +327,56 @@ export default function ExploreScreen() {
               styles.consoleCard,
 
               {
-                backgroundColor:
-                  isDark
-                    ? "#0F172A"
-                    : "white",
+                backgroundColor: isDark ? "#0F172A" : "white",
               },
             ]}
           >
-            <Text
-              style={
-                styles.consoleTitle
-              }
-            >
-              PS4
-            </Text>
+            <Text style={styles.consoleTitle}>PS4</Text>
 
-            <Text
-              style={
-                styles.consoleNumber
-              }
-            >
-              {totalPS4}
-            </Text>
+            <Text style={styles.consoleNumber}>{totalPS4}</Text>
           </View>
         </View>
-        <TouchableOpacity
-          style={styles.pdfButton}
-          onPress={generatePDF}
-        >
-          <Ionicons
-            name="document-text-outline"
-            size={20}
-            color="white"
-          />
+        <TouchableOpacity style={styles.pdfButton} onPress={generatePDF}>
+          <Ionicons name="document-text-outline" size={20} color="white" />
 
-          <Text
-            style={styles.pdfButtonText}
-          >
-            Générer PDF
-          </Text>
+          <Text style={styles.pdfButtonText}>Générer PDF</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          style={
-            styles.deleteButton
-          }
-          onPress={handleDelete}
-        >
-          <Ionicons
-            name="trash-outline"
-            size={20}
-            color="white"
-          />
+        <TouchableOpacity style={styles.deleteButton} onPress={handleDelete}>
+          <Ionicons name="trash-outline" size={20} color="white" />
 
-          <Text
-            style={
-              styles.deleteButtonText
-            }
-          >
-            Supprimer historique
-          </Text>
+          <Text style={styles.deleteButtonText}>Supprimer historique</Text>
         </TouchableOpacity>
 
-        <View
-          style={
-            styles.sectionHeader
-          }
-        >
+        <View style={styles.sectionHeader}>
           <Text
             style={[
               styles.sectionTitle,
 
               {
-                color: isDark
-                  ? "white"
-                  : "#0F172A",
+                color: isDark ? "white" : "#0F172A",
               },
             ]}
           >
             Sessions trouvées
           </Text>
 
-          <View
-            style={
-              styles.badge
-            }
-          >
-            <Text
-              style={
-                styles.badgeText
-              }
-            >
-              {
-                filteredSessions.length
-              }
-            </Text>
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{filteredSessions.length}</Text>
           </View>
         </View>
 
         <FlatList
           data={filteredSessions}
           scrollEnabled={false}
-          keyExtractor={(item) =>
-            item.id
-          }
+          keyExtractor={(item) => item.id}
           ListEmptyComponent={
             <View
               style={[
                 styles.emptyCard,
 
                 {
-                  backgroundColor:
-                    isDark
-                      ? "#0F172A"
-                      : "white",
+                  backgroundColor: isDark ? "#0F172A" : "white",
                 },
               ]}
             >
@@ -569,91 +386,36 @@ export default function ExploreScreen() {
                 color="#64748B"
               />
 
-              <Text
-                style={
-                  styles.emptyText
-                }
-              >
-                Aucun historique trouvé
-              </Text>
+              <Text style={styles.emptyText}>Aucun historique trouvé</Text>
             </View>
           }
-          renderItem={({
-            item,
-          }) => (
+          renderItem={({ item }) => (
             <View
               style={[
                 styles.sessionCard,
 
                 {
-                  backgroundColor:
-                    isDark
-                      ? "#0F172A"
-                      : "white",
+                  backgroundColor: isDark ? "#0F172A" : "white",
                 },
               ]}
             >
               <View>
-                <View
-                  style={
-                    styles.gameBadge
-                  }
-                >
-                  <Text
-                    style={
-                      styles.gameBadgeText
-                    }
-                  >
-                    {
-                      item.gameType
-                    }
-                  </Text>
+                <View style={styles.gameBadge}>
+                  <Text style={styles.gameBadgeText}>{item.gameType}</Text>
                 </View>
 
-                <Text
-                  style={
-                    styles.sessionDuration
-                  }
-                >
-                  {
-                    item.duration
-                  }
-                </Text>
+                <Text style={styles.sessionDuration}>{item.duration}</Text>
               </View>
 
-              <View
-                style={
-                  styles.sessionRight
-                }
-              >
-                <Text
-                  style={
-                    styles.sessionAmount
-                  }
-                >
-                  {item.amount}
-                  {" "}
-                  {currency}
+              <View style={styles.sessionRight}>
+                <Text style={styles.sessionAmount}>
+                  {item.amount} {currency}
                 </Text>
 
-                <View
-                  style={
-                    styles.timeContainer
-                  }
-                >
-                  <Ionicons
-                    name="time-outline"
-                    size={14}
-                    color="#64748B"
-                  />
+                <View style={styles.timeContainer}>
+                  <Ionicons name="time-outline" size={14} color="#64748B" />
 
-                  <Text
-                    style={
-                      styles.sessionTime
-                    }
-                  >
-                    {item.time}
-                  </Text>
+                  <Text style={styles.sessionTime}>{item.time}</Text>
                 </View>
               </View>
             </View>
@@ -664,256 +426,252 @@ export default function ExploreScreen() {
   );
 }
 
-const styles =
-  StyleSheet.create({
-    container: {
-      flex: 1,
-    },
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
 
-    headerContainer: {
-      alignItems: "center",
-      marginTop: 60,
-      marginBottom: 25,
-      paddingHorizontal: 20,
-    },
+  headerContainer: {
+    alignItems: "center",
+    marginTop: 60,
+    marginBottom: 25,
+    paddingHorizontal: 20,
+  },
 
-    title: {
-      fontSize: 36,
-      fontWeight: "bold",
-      textAlign: "center",
-    },
+  title: {
+    fontSize: 36,
+    fontWeight: "bold",
+    textAlign: "center",
+  },
 
-    subtitle: {
-      fontSize: 15,
-      marginTop: 8,
-      textAlign: "center",
-    },
+  subtitle: {
+    fontSize: 15,
+    marginTop: 8,
+    textAlign: "center",
+  },
 
-    dateButton: {
-      backgroundColor: "#2563EB",
-      marginHorizontal: 20,
-      paddingVertical: 18,
-      borderRadius: 22,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 10,
-      marginBottom: 20,
-    },
+  dateButton: {
+    backgroundColor: "#2563EB",
+    marginHorizontal: 20,
+    paddingVertical: 18,
+    borderRadius: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginBottom: 20,
+  },
 
-    dateButtonText: {
-      color: "white",
-      fontSize: 17,
-      fontWeight: "bold",
-    },
+  dateButtonText: {
+    color: "white",
+    fontSize: 17,
+    fontWeight: "bold",
+  },
 
-    selectedDateCard: {
-      marginHorizontal: 20,
-      borderRadius: 22,
-      padding: 18,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 10,
-      marginBottom: 20,
-    },
+  selectedDateCard: {
+    marginHorizontal: 20,
+    borderRadius: 22,
+    padding: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginBottom: 20,
+  },
 
-    selectedDateText: {
-      fontSize: 18,
-      fontWeight: "bold",
-    },
+  selectedDateText: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
 
-    statsRow: {
-      flexDirection: "row",
-      justifyContent:
-        "space-between",
-      marginHorizontal: 20,
-      marginBottom: 15,
-      gap: 15,
-    },
+  statsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginHorizontal: 20,
+    marginBottom: 15,
+    gap: 15,
+  },
 
-    statCard: {
-      flex: 1,
-      borderRadius: 24,
-      padding: 22,
-      alignItems: "center",
-    },
+  statCard: {
+    flex: 1,
+    borderRadius: 24,
+    padding: 22,
+    alignItems: "center",
+  },
 
-    statLabel: {
-      fontSize: 15,
-      color: "#64748B",
-      marginTop: 10,
-      marginBottom: 10,
-    },
+  statLabel: {
+    fontSize: 15,
+    color: "#64748B",
+    marginTop: 10,
+    marginBottom: 10,
+  },
 
-    totalAmount: {
-      fontSize: 26,
-      fontWeight: "bold",
-      color: "#16A34A",
-    },
+  totalAmount: {
+    fontSize: 26,
+    fontWeight: "bold",
+    color: "#16A34A",
+  },
 
-    sessionCount: {
-      fontSize: 28,
-      fontWeight: "bold",
-      color: "#2563EB",
-    },
+  sessionCount: {
+    fontSize: 28,
+    fontWeight: "bold",
+    color: "#2563EB",
+  },
 
-    consoleRow: {
-      flexDirection: "row",
-      marginHorizontal: 20,
-      gap: 15,
-      marginBottom: 20,
-    },
+  consoleRow: {
+    flexDirection: "row",
+    marginHorizontal: 20,
+    gap: 15,
+    marginBottom: 20,
+  },
 
-    consoleCard: {
-      flex: 1,
-      borderRadius: 22,
-      padding: 20,
-      alignItems: "center",
-    },
+  consoleCard: {
+    flex: 1,
+    borderRadius: 22,
+    padding: 20,
+    alignItems: "center",
+  },
 
-    consoleTitle: {
-      fontSize: 16,
-      color: "#64748B",
-      marginBottom: 10,
-    },
+  consoleTitle: {
+    fontSize: 16,
+    color: "#64748B",
+    marginBottom: 10,
+  },
 
-    consoleNumber: {
-      fontSize: 30,
-      fontWeight: "bold",
-      color: "#2563EB",
-    },
+  consoleNumber: {
+    fontSize: 30,
+    fontWeight: "bold",
+    color: "#2563EB",
+  },
 
-    deleteButton: {
-      backgroundColor: "#DC2626",
-      marginHorizontal: 20,
-      paddingVertical: 18,
-      borderRadius: 22,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 10,
-      marginBottom: 28,
-    },
-    pdfButton: {
-      backgroundColor: "#16A34A",
-      marginHorizontal: 20,
-      paddingVertical: 18,
-      borderRadius: 22,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 10,
-      marginBottom: 15,
-    },
+  deleteButton: {
+    backgroundColor: "#DC2626",
+    marginHorizontal: 20,
+    paddingVertical: 18,
+    borderRadius: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginBottom: 28,
+  },
+  pdfButton: {
+    backgroundColor: "#16A34A",
+    marginHorizontal: 20,
+    paddingVertical: 18,
+    borderRadius: 22,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    marginBottom: 15,
+  },
 
-    pdfButtonText: {
-      color: "white",
-      fontSize: 17,
-      fontWeight: "bold",
-    },
+  pdfButtonText: {
+    color: "white",
+    fontSize: 17,
+    fontWeight: "bold",
+  },
 
-    deleteButtonText: {
-      color: "white",
-      fontSize: 17,
-      fontWeight: "bold",
-    },
+  deleteButtonText: {
+    color: "white",
+    fontSize: 17,
+    fontWeight: "bold",
+  },
 
-    sectionHeader: {
-      marginHorizontal: 20,
-      marginBottom: 18,
-      flexDirection: "row",
-      justifyContent:
-        "space-between",
-      alignItems: "center",
-    },
+  sectionHeader: {
+    marginHorizontal: 20,
+    marginBottom: 18,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
 
-    sectionTitle: {
-      fontSize: 24,
-      fontWeight: "bold",
-    },
+  sectionTitle: {
+    fontSize: 24,
+    fontWeight: "bold",
+  },
 
-    badge: {
-      backgroundColor: "#2563EB",
-      minWidth: 34,
-      height: 34,
-      borderRadius: 17,
-      alignItems: "center",
-      justifyContent: "center",
-      paddingHorizontal: 10,
-    },
+  badge: {
+    backgroundColor: "#2563EB",
+    minWidth: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
 
-    badgeText: {
-      color: "white",
-      fontWeight: "bold",
-      fontSize: 15,
-    },
+  badgeText: {
+    color: "white",
+    fontWeight: "bold",
+    fontSize: 15,
+  },
 
-    sessionCard: {
-      borderRadius: 24,
-      padding: 18,
-      marginHorizontal: 20,
-      marginBottom: 15,
-      flexDirection: "row",
-      justifyContent:
-        "space-between",
-      alignItems: "center",
-    },
+  sessionCard: {
+    borderRadius: 24,
+    padding: 18,
+    marginHorizontal: 20,
+    marginBottom: 15,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
 
-    gameBadge: {
-      backgroundColor: "#2563EB",
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 14,
-      alignSelf: "flex-start",
-      marginBottom: 10,
-    },
+  gameBadge: {
+    backgroundColor: "#2563EB",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 14,
+    alignSelf: "flex-start",
+    marginBottom: 10,
+  },
 
-    gameBadgeText: {
-      color: "white",
-      fontWeight: "bold",
-      fontSize: 14,
-    },
+  gameBadgeText: {
+    color: "white",
+    fontWeight: "bold",
+    fontSize: 14,
+  },
 
-    sessionDuration: {
-      fontSize: 15,
-      color: "#64748B",
-    },
+  sessionDuration: {
+    fontSize: 15,
+    color: "#64748B",
+  },
 
-    sessionRight: {
-      alignItems: "flex-end",
-    },
+  sessionRight: {
+    alignItems: "flex-end",
+  },
 
-    sessionAmount: {
-      fontSize: 22,
-      fontWeight: "bold",
-      color: "#16A34A",
-    },
+  sessionAmount: {
+    fontSize: 22,
+    fontWeight: "bold",
+    color: "#16A34A",
+  },
 
-    timeContainer: {
-      flexDirection: "row",
-      alignItems: "center",
-      marginTop: 8,
-      gap: 4,
-    },
+  timeContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 8,
+    gap: 4,
+  },
 
-    sessionTime: {
-      fontSize: 14,
-      color: "#64748B",
-    },
+  sessionTime: {
+    fontSize: 14,
+    color: "#64748B",
+  },
 
-    emptyCard: {
-      marginHorizontal: 20,
-      padding: 40,
-      borderRadius: 24,
-      alignItems: "center",
-      marginTop: 10,
-    },
+  emptyCard: {
+    marginHorizontal: 20,
+    padding: 40,
+    borderRadius: 24,
+    alignItems: "center",
+    marginTop: 10,
+  },
 
-    emptyText: {
-      marginTop: 15,
-      fontSize: 16,
-      color: "#64748B",
-      textAlign: "center",
-    },
-  });
+  emptyText: {
+    marginTop: 15,
+    fontSize: 16,
+    color: "#64748B",
+    textAlign: "center",
+  },
+});
